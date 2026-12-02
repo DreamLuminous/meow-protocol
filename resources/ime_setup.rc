@@ -1,0 +1,5 @@
+#include <windows.h>
+1 ICON "meow.ico"
+201 RCDATA "../deps/weasel-0.17.4.0-installer.exe"
+202 RCDATA "meow_processor.lua"
+203 RCDATA "meow_pinyin.schema.yaml"

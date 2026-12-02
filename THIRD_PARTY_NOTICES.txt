@@ -1,0 +1,73 @@
+喵化协议 / Meow Protocol 第三方组件说明
+
+本项目是独立开发的产品，不代表 RIME、小狼毫（Weasel）或任何上游项目的官方发布、认可或推荐。
+
+1. librime 1.13.1
+   许可证：BSD-3-Clause
+   文件：LIBRIME-LICENSE.txt、librime-source.zip
+
+2. 小狼毫 Weasel 0.17.4
+   许可证：GPL-3.0
+   文件：WEASEL-LICENSE.txt、meow-weasel-source.zip
+   说明：安装包内包含修改后的 Weasel 源码；分发修改版 Weasel 时必须遵守 GPL-3.0，向接收者提供对应源码。
+
+3. Boost 1.88.0
+   许可证：Boost Software License 1.0
+   文件：BOOST-LICENSE.txt
+
+4. Argon2 参考实现（phc-winner-argon2-20190702）
+   许可证：CC0 1.0 或 Apache-2.0（二选一）
+   文件：ARGON2-LICENSE.txt
+
+5. Microsoft Edge WebView2 SDK 1.0.4370.26
+   许可证：Microsoft 软件许可条款
+   文件：WEBVIEW2-LICENSE.txt
+   WebView2 Runtime 由 Microsoft 随 Windows 或单独分发，安装包不重新分发其浏览器内核。
+
+6. 7-Zip（7z.exe / 7z.dll）
+   许可证：GNU LGPL（部分代码含 unRAR 限制）
+   文件：7ZIP-LICENSE.txt
+   源码：https://www.7-zip.org/source/
+
+7. curl
+   许可证：MIT
+   文件：CURL-LICENSE.txt
+
+8. WinSparkle
+   许可证：MIT
+   文件：WINSPARKLE-LICENSE.txt
+   本安装包不启动自动更新网络请求，仅保留上游运行时文件。
+
+9. NSIS 3.11
+   许可证：zlib/libpng（构建工具）
+   NSIS 仅用于生成安装器，不改变应用代码许可证。
+
+10. Project Nayuki QR Code generator 1.8.0
+    许可证：MIT
+    源码：third_party/qrcodegen.c、third_party/qrcodegen.h
+    用途：离线生成个人身份卡二维码；源码文件保留原版权与完整许可声明。
+
+11. Rime 朙月拼音输入方案与词典（rime-luna-pinyin）
+    许可证：LGPL-3.0；文件：LUNA-PINYIN-LICENSE.txt
+    上游：https://github.com/rime/rime-luna-pinyin
+
+12. Rime 基础配置与标点方案（rime-prelude）
+    许可证：LGPL-3.0；文件：RIME-PRELUDE-LICENSE.txt
+    上游：https://github.com/rime/rime-prelude
+
+13. librime 的静态依赖
+
+    本发行版使用的预构建依赖归档由 librime 1.13.1 构建脚本引用；
+    以下组件的版权与许可不因链接进 rime.dll 而改变。许可证副本位于
+    THIRD_PARTY_LICENSES/，上游来源分别为：
+
+    - google-glog：BSD-3-Clause；https://github.com/google/glog
+    - LevelDB：BSD-3-Clause；https://github.com/google/leveldb
+    - marisa-trie：BSD-2-Clause 或 LGPL-2.1-or-later；本发行选择 BSD-2-Clause；https://github.com/s-yata/marisa-trie
+    - OpenCC：Apache-2.0；https://github.com/BYVoid/OpenCC
+    - yaml-cpp：MIT；https://github.com/jbeder/yaml-cpp
+
+分发注意事项：
+- 小狼毫为 GPL-3.0；对外分发包含 Weasel 修改版的安装包时，必须同时提供对应源码与许可证。
+- 不得使用 RIME / 小狼毫官方名义宣传本产品。
+- 商业分发前应自行复核所有第三方组件与词库的许可证；本文件不是法律意见。

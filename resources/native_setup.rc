@@ -1,0 +1,3 @@
+#include <windows.h>
+1 ICON "meow.ico"
+1 RT_MANIFEST "native_setup.manifest"

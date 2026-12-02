@@ -1,0 +1,7 @@
+#include <windows.h>
+
+1 ICON "meow.ico"
+1 RT_MANIFEST "meow.manifest"
+101 RCDATA "app.html"
+103 RCDATA "ui-upgrade.js"
+

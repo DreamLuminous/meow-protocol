@@ -1,0 +1,21 @@
+# Meow Protocol, derived from the user's installed luna_pinyin configuration.
+__include: luna_pinyin.schema:/
+schema:
+  schema_id: meow_pinyin
+  name: 喵化拼音
+  version: "0.1"
+  author:
+    - 梦寻 Luminous · 梦行团队 DreamWalk
+  dependencies:
+    - luna_pinyin
+engine:
+  processors:
+    - lua_processor@*meow_processor
+    - ascii_composer
+    - recognizer
+    - key_binder
+    - speller
+    - punctuator
+    - selector
+    - navigator
+    - express_editor
