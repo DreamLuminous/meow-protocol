@@ -89,7 +89,7 @@ Section "喵化协议与输入法" Main
   File /r /x meow-tsf.dll "..\release-unified\weasel\*.*"
   File "..\release-unified\weasel\meow-tsf.dll"
   IfFileExists "$4" 0 no_old_tsf
-  ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$4"' $0
+  ExecWait '"$WINDIR\Sysnative\regsvr32.exe" /s /u "$4"' $0
 no_old_tsf:
   WriteRegStr HKLM "${REGKEY}" "WeaselRoot" "$3"
   WriteRegStr HKLM "${REGKEY}" "Version" "0.1"
@@ -97,11 +97,14 @@ no_old_tsf:
   ; 避免首次从语言栏启用输入法时落到小狼毫的 %APPDATA%\Rime。
   CreateDirectory "$APPDATA\DreamWalk\MeowProtocol\Rime"
   WriteRegStr HKCU "Software\DreamWalk\MeowProtocol\Input" "RimeUserDir" "$APPDATA\DreamWalk\MeowProtocol\Rime"
-  ExecWait '"$SYSDIR\regsvr32.exe" /s "$3\meow-tsf.dll"' $0
+  ClearErrors
+  ExecWait '"$WINDIR\Sysnative\regsvr32.exe" /s "$3\meow-tsf.dll"' $0
+  IfErrors 0 +2
+  StrCpy $0 -1
   ${If} $0 != 0
     WriteRegStr HKLM "${REGKEY}" "WeaselRoot" "$2"
     IfFileExists "$4" 0 +2
-    ExecWait '"$SYSDIR\regsvr32.exe" /s "$4"'
+    ExecWait '"$WINDIR\Sysnative\regsvr32.exe" /s "$4"'
     MessageBox MB_ICONSTOP "输入法注册失败（代码 $0）。安装未完成。"
     Abort
   ${EndIf}
@@ -156,7 +159,7 @@ Section "Uninstall"
     StrCpy $3 "$2\meow-tsf.dll"
   ${EndIf}
   IfFileExists "$3" 0 no_tsf_file
-  ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$3"' $0
+  ExecWait '"$WINDIR\Sysnative\regsvr32.exe" /s /u "$3"' $0
 no_tsf_file:
   ExecWait '"$INSTDIR\meow_migrate_native.exe" --uninstall-current' $0
   ExecWait '"$INSTDIR\meow_migrate_native.exe" --uninstall' $0

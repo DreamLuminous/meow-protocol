@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <cwctype>
 #include <mutex>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <unordered_map>
 
@@ -64,6 +66,20 @@ extern "C" __declspec(dllexport) int __cdecl MeowTransformCommit(
     if (!lock) return 0;
     meow::AppState state;
     state.load();
+    struct Diagnosis {
+        std::wstring directory,app;
+        const wchar_t* reason=L"等待句末标点";
+        ~Diagnosis() noexcept {
+            try {
+                static std::wstring previous;
+                const std::wstring text=app+L" · "+reason;
+                if(text==previous)return;
+                std::ofstream f(std::filesystem::path(directory)/L"input-diagnostic.txt",std::ios::binary|std::ios::trunc);
+                const auto bytes=encode(text);f.write(bytes.data(),bytes.size());
+                if(f)previous=text;
+            } catch (...) {}
+        }
+    } diagnostic{state.dataDirectory(),app};
     std::wstring route=L"auto";
     for (const auto& rule : state.appRules) {
         const auto divider = rule.find(L'|');
@@ -71,11 +87,11 @@ extern "C" __declspec(dllexport) int __cdecl MeowTransformCommit(
     }
     const bool enabled = state.globalEnabled && !state.paused && !state.programmingMode &&
         state.inputMode == meow::InputMode::Hybrid && route != L"disabled";
-    if (!enabled) { context.clear(); return 0; }
+    if (!enabled) { diagnostic.reason=L"自动转换关闭、暂停、编程模式或应用禁用";context.clear();return 0; }
     const std::wstring full = context + incoming;
     // English commits must be eligible too. Keep punctuation-only commits
     // without preceding text unchanged, and let Safety Core reject code.
-    if (!hasNaturalText(full)) { context.clear(); return 0; }
+    if (!hasNaturalText(full)) { diagnostic.reason=L"缺少正文上下文，请完整输入一句话再加标点";context.clear();return 0; }
     if (full.empty() || !sentenceEnd(full.back(),state.style.cadence)) {
         context = full;
         if (context.size() > 512 || incoming.find(L'\n') != std::wstring::npos) context.clear();
@@ -86,6 +102,7 @@ extern "C" __declspec(dllexport) int __cdecl MeowTransformCommit(
         return 0;
     }
     context.clear();
+    diagnostic.reason=L"安全保护、概率或重复检测跳过";
     meow::Engine engine;
     const auto result = engine.convert(full, state.style);
     if (result.convertedSentences == 0 || result.text.rfind(full.substr(0, full.size() - incoming.size()), 0) != 0) return 0;
@@ -93,6 +110,7 @@ extern "C" __declspec(dllexport) int __cdecl MeowTransformCommit(
     const auto replacement = encode(result.text.substr(prefix));
     if (replacement.empty() || replacement.size() + 1 > static_cast<size_t>(capacity)) return 0;
     memcpy(output, replacement.c_str(), replacement.size() + 1);
+    diagnostic.reason=L"已添加后缀";
     state.record(result);
     state.saveAll();
     return static_cast<int>(replacement.size());

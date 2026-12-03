@@ -19,9 +19,12 @@
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <WebView2.h>
+#include <wincred.h>
+#include "api_http.hpp"
 #include <wrl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -44,13 +47,14 @@ void startInstalledInputService() {
         ? std::filesystem::path(configured) : root / L"weasel";
     const auto server = input / L"WeaselServer.exe";
     const auto deployer = input / L"WeaselDeployer.exe";
-    if (!std::filesystem::exists(server) || !std::filesystem::exists(deployer)) return;
+    if (!std::filesystem::exists(server) || !std::filesystem::exists(deployer))
+        throw std::system_error(ERROR_FILE_NOT_FOUND, std::system_category());
     wchar_t roaming[MAX_PATH]{};
     if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, roaming))) return;
     const auto userData = std::filesystem::path(roaming) / L"DreamWalk" / L"MeowProtocol" / L"Rime";
     std::error_code error;
     std::filesystem::create_directories(userData, error);
-    if (error) return;
+    if (error) throw std::system_error(error);
     HKEY key{};
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\DreamWalk\\MeowProtocol\\Input", 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) == ERROR_SUCCESS) {
         const auto value = userData.wstring();
@@ -62,10 +66,16 @@ void startInstalledInputService() {
         if (args) { command += L" "; command += args; }
         STARTUPINFOW startup{sizeof(startup)};
         PROCESS_INFORMATION process{};
-        if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, input.c_str(), &startup, &process)) return;
-        if (wait) WaitForSingleObject(process.hProcess, 60000);
+        if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, input.c_str(), &startup, &process))
+            throw std::system_error(GetLastError(), std::system_category());
+        DWORD exitCode = 0;
+        if (wait) {
+            WaitForSingleObject(process.hProcess, INFINITE);
+            GetExitCodeProcess(process.hProcess, &exitCode);
+        }
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
+        if (exitCode) throw std::system_error(exitCode, std::system_category());
     };
     const auto buildDefault = userData / L"build" / L"default.yaml";
     const auto installedDefault = input / L"data" / L"default.yaml";
@@ -94,8 +104,20 @@ void startInstalledInputService() {
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
     };
     if (needDeploy) launch(deployer, L"/deploy", true);
+    if (!std::filesystem::exists(buildDefault))
+        throw std::system_error(ERROR_INVALID_DATA, std::system_category());
     preferSimplifiedSchema(buildDefault);
     if (!FindWindowW(L"MeowProtocolIPCWindow_1.0", nullptr) && !FindWindowExW(HWND_MESSAGE, nullptr, L"MeowProtocolIPCWindow_1.0", nullptr)) launch(server, nullptr, false);
+}
+void requestInputService(HWND window) {
+    static std::atomic_bool starting{false};
+    if (starting.exchange(true)) return;
+    std::thread([window] {
+        try { startInstalledInputService(); }
+        catch (const std::system_error& error) { PostMessageW(window, WM_APP+16, error.code().value(), 0); }
+        catch (...) { PostMessageW(window, WM_APP+16, ERROR_GEN_FAILURE, 0); }
+        starting=false;
+    }).detach();
 }
 constexpr UINT kTrayMessage = WM_APP + 7;
 constexpr UINT kIrcMessage = WM_APP + 8;
@@ -382,6 +404,35 @@ void applyStyleFromMessage(const std::wstring& message) {
 
 void handleMessage(const std::wstring& message) {
     const auto requestType=getString(message,L"type");
+    if(requestType==L"input.diagnose"){
+        std::ifstream f(std::filesystem::path(g_state.dataDirectory())/L"input-diagnostic.txt",std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(f)),{});
+        const auto result=bytes.empty()?L"尚未收到转换记录。请在微信选中喵化输入法，完整输入你好。后再次检查。":utf8ToWide(bytes.data(),int(bytes.size()));
+        postJson(L"{\"type\":\"input.diagnosis\",\"payload\":\""+meow::jsonEscape(result)+L"\"}");return;
+    }
+    if(requestType==L"api.get" || requestType==L"api.save"){
+        std::wstring config;
+        const bool save=requestType==L"api.save";
+        wchar_t target[]=L"DreamWalk.MeowProtocol.Api";
+        if(save){
+            config=getString(message,L"config");
+            CREDENTIALW cred{};cred.Type=CRED_TYPE_GENERIC;cred.TargetName=target;cred.Persist=CRED_PERSIST_LOCAL_MACHINE;
+            cred.CredentialBlobSize=DWORD(config.size()*sizeof(wchar_t));cred.CredentialBlob=reinterpret_cast<BYTE*>(config.data());
+            if(config.empty()||cred.CredentialBlobSize>CRED_MAX_CREDENTIAL_BLOB_SIZE||!CredWriteW(&cred,0)){
+                postJson(L"{\"type\":\"api.config\",\"error\":\"无法保存到 Windows 凭据管理器，请检查配置长度\"}");return;
+            }
+        }else{PCREDENTIALW cred=nullptr;if(CredReadW(target,CRED_TYPE_GENERIC,0,&cred)){config.assign(reinterpret_cast<wchar_t*>(cred->CredentialBlob),cred->CredentialBlobSize/sizeof(wchar_t));CredFree(cred);}}
+        postJson(L"{\"type\":\"api.config\",\"saved\":"+std::wstring(save?L"true":L"false")+L",\"config\":\""+meow::jsonEscape(config)+L"\"}");return;
+    }
+    if(requestType==L"api.chat"){
+        std::thread([window=g_window,n=getString(message,L"n"),url=getString(message,L"endpoint"),key=getString(message,L"key"),body=wideToUtf8(getString(message,L"body"))]{
+            std::wstring result=L"{\"type\":\"api.result\",\"n\":\""+meow::jsonEscape(n)+L"\"";
+            try{auto data=apiHttp(url,key,body);result+=L",\"body\":\""+meow::jsonEscape(utf8ToWide(data.data(),int(data.size())))+L"\"";}
+            catch(const std::wstring& error){result+=L",\"error\":\""+meow::jsonEscape(error)+L"\"";}
+            catch(...){result+=L",\"error\":\"请求失败\"";}
+            auto msg=std::make_unique<std::wstring>(result+L"}");if(PostMessageW(window,WM_APP+17,0,reinterpret_cast<LPARAM>(msg.get())))msg.release();
+        }).detach();return;
+    }
     if(requestType==L"profile.export"||requestType==L"profile.import"){
         const bool exporting=requestType==L"profile.export";
         wchar_t selected[MAX_PATH]{};
@@ -404,6 +455,13 @@ void handleMessage(const std::wstring& message) {
     const auto type=getString(message,L"type");
     if(type.rfind(L"replacement.",0)==0)g_history.open(g_state.dataDirectory());
     if(type==L"state.get"){pushState();return;}
+    if(type==L"guide.get" || type==L"guide.complete"){
+        const auto marker=std::filesystem::path(g_state.dataDirectory()) / L"guide-v1.done";
+        if(type==L"guide.complete"){std::ofstream(marker).put('1');return;}
+        const bool required=!g_state.factionChosen || !std::ifstream(marker).good();
+        postJson(required ? L"{\"type\":\"guide.status\",\"payload\":{\"required\":true}}" : L"{\"type\":\"guide.status\",\"payload\":{\"required\":false}}");
+        return;
+    }
     if(type==L"profile.share"){
         const auto id=g_state.factionId();
         const auto value=id==L"turing"?g_state.turingMeows:id==L"von"?uint64_t(std::max(0,g_state.hair)):g_state.exploration;
@@ -505,7 +563,7 @@ void handleMessage(const std::wstring& message) {
         const CLSID service={0x75e97f12,0x6b41,0x42d2,{0x9f,0x74,0x21,0xb2,0xf8,0xa9,0x11,0xd4}};
         const GUID profile={0xa2f8a5c4,0x099b,0x44bf,{0x84,0xe5,0x33,0xc8,0x5d,0x4a,0xf5,0x9e}};
         if(mode==L"hybrid"){
-            startInstalledInputService();
+            requestInputService(g_window);
             if(SUCCEEDED(hr)){
                 hr=profiles->EnableLanguageProfile(service,0x0804,profile,TRUE);
                 if(hr==S_OK)hr=manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR,0x0804,service,profile,nullptr,
@@ -614,15 +672,16 @@ void initializeWebView() {
     HRESULT hr=CreateCoreWebView2EnvironmentWithOptions(nullptr,data.c_str(),nullptr,
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([](HRESULT result,ICoreWebView2Environment* environment)->HRESULT{
             if(FAILED(result)||!environment){g_webviewInitializing=false;MessageBoxW(g_window,L"未检测到 Microsoft Edge WebView2 Runtime。请安装离线运行时后重试。",L"喵化协议",MB_ICONERROR);return result;}
-            return environment->CreateCoreWebView2Controller(g_window,Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([](HRESULT controllerResult,ICoreWebView2Controller* controller)->HRESULT{
+            HRESULT created=environment->CreateCoreWebView2Controller(g_window,Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([](HRESULT controllerResult,ICoreWebView2Controller* controller)->HRESULT{
                 g_webviewInitializing=false;
-                if(FAILED(controllerResult)||!controller)return controllerResult;g_controller=controller;g_controller->get_CoreWebView2(&g_webview);resizeWebView();
+                if(FAILED(controllerResult)||!controller){PostMessageW(g_window,WM_APP+14,0,0);return S_OK;}g_controller=controller;g_controller->get_CoreWebView2(&g_webview);if(!g_webview){PostMessageW(g_window,WM_APP+14,0,0);return S_OK;}resizeWebView();
                 ComPtr<ICoreWebView2Settings> settings;g_webview->get_Settings(&settings);settings->put_AreDefaultContextMenusEnabled(FALSE);settings->put_AreDevToolsEnabled(FALSE);settings->put_IsStatusBarEnabled(FALSE);
-                g_webview->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>([](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* args)->HRESULT{LPWSTR raw=nullptr;if(SUCCEEDED(args->TryGetWebMessageAsString(&raw))&&raw){handleMessage(raw);CoTaskMemFree(raw);}return S_OK;}).Get(),nullptr);
+                g_webview->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>([](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* args)->HRESULT{LPWSTR source=nullptr;args->get_Source(&source);bool trusted=source && std::wstring_view(source)==L"about:blank";CoTaskMemFree(source);if(!trusted)return S_OK;LPWSTR raw=nullptr;if(SUCCEEDED(args->TryGetWebMessageAsString(&raw))&&raw){handleMessage(raw);CoTaskMemFree(raw);}return S_OK;}).Get(),nullptr);
                 g_webview->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([](ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs* args)->HRESULT{BOOL ok=FALSE;args->get_IsSuccess(&ok);g_webviewReady=ok!=FALSE;if(!ok)PostMessageW(g_window,WM_APP+14,0,0);return S_OK;}).Get(),nullptr);
                 g_webview->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>([](ICoreWebView2*,ICoreWebView2ProcessFailedEventArgs*)->HRESULT{PostMessageW(g_window,WM_APP+14,0,0);return S_OK;}).Get(),nullptr);
-                g_webview->NavigateToString(loadWebApp().c_str());return S_OK;
+                if(FAILED(g_webview->NavigateToString(loadWebApp().c_str())))PostMessageW(g_window,WM_APP+14,0,0);return S_OK;
             }).Get());
+            if(FAILED(created)){g_webviewInitializing=false;PostMessageW(g_window,WM_APP+14,0,0);}return S_OK;
         }).Get());
     if(FAILED(hr)){g_webviewInitializing=false;MessageBoxW(g_window,L"WebView2 初始化失败。请确认系统已安装 Microsoft Edge WebView2 Runtime。",L"喵化协议",MB_ICONERROR);}
 }
@@ -637,7 +696,10 @@ LRESULT CALLBACK windowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
         if(top&&left)return HTTOPLEFT;if(top&&right)return HTTOPRIGHT;if(bottom&&left)return HTBOTTOMLEFT;if(bottom&&right)return HTBOTTOMRIGHT;
         if(left)return HTLEFT;if(right)return HTRIGHT;if(top)return HTTOP;if(bottom)return HTBOTTOM;return HTCLIENT;}
     case WM_SIZE:resizeWebView();return 0;
-    case WM_APP+14:g_webviewReady=false;g_webview.Reset();g_controller.Reset();SetTimer(window,99,3000,nullptr);return 0;
+    case WM_APP+14:g_webviewReady=false;if(g_controller)g_controller->Close();g_webview.Reset();g_controller.Reset();SetTimer(window,99,3000,nullptr);return 0;
+    case WM_APP+17:{std::unique_ptr<std::wstring> result(reinterpret_cast<std::wstring*>(lParam));postJson(*result);return 0;}
+    case WM_APP+15:showMainWindow();return 0;
+    case WM_APP+16:MessageBoxW(window,(L"输入法服务启动或词库部署失败，错误码 "+std::to_wstring(wParam)).c_str(),L"喵化输入法",MB_ICONERROR);return 0;
     case WM_GETMINMAXINFO:{auto* info=reinterpret_cast<MINMAXINFO*>(lParam);info->ptMinTrackSize={820,620};return 0;}
     case WM_TIMER:
         {
@@ -698,12 +760,12 @@ LRESULT CALLBACK windowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
 
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR commandLine,int show){
     g_instance=instance;SetCurrentProcessExplicitAppUserModelID(L"DreamWalk.MeowProtocol");HANDLE mutex=CreateMutexW(nullptr,TRUE,L"Local\\DreamWalk.MeowProtocol.Modern.v01");
-    if(mutex&&GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(mutex);return 0;}
+    if(mutex&&GetLastError()==ERROR_ALREADY_EXISTS){if(!wcsstr(commandLine,L"--background")){if(HWND existing=FindWindowW(L"MeowProtocolModernWindow",nullptr))PostMessageW(existing,WM_APP+15,0,0);}CloseHandle(mutex);return 0;}
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);g_state.load();g_history.open(g_state.dataDirectory());g_pilot.setAdapterPath(extractNotepadAdapter());
-    std::thread([] { try { startInstalledInputService(); } catch (...) {} }).detach();
     WNDCLASSEXW wc{sizeof(wc)};wc.hInstance=instance;wc.lpfnWndProc=windowProc;wc.lpszClassName=L"MeowProtocolModernWindow";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));wc.hIconSm=wc.hIcon;RegisterClassExW(&wc);
     g_window=CreateWindowExW(0,wc.lpszClassName,L"喵化协议 · Meow Protocol",WS_POPUP|WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_SYSMENU,CW_USEDEFAULT,CW_USEDEFAULT,1180,790,nullptr,nullptr,instance,nullptr);
     if(!g_window){if(mutex)CloseHandle(mutex);CoUninitialize();return 1;}
+    requestInputService(g_window);
     RegisterHotKey(g_window,1,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_F9);RegisterHotKey(g_window,2,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_F10);RegisterHotKey(g_window,3,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_F11);
     RegisterHotKey(g_window,4,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_F8);
     if(wcsstr(commandLine,L"--background")==nullptr){ShowWindow(g_window,show);initializeWebView();}

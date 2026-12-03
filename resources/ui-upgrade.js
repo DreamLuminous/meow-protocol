@@ -264,17 +264,13 @@ async function askReply(){
  const cfg=loadApiConfig();if(!cfg||!cfg.endpoint){toast('请先在设置 → API 与提示中保存接口');return}
  const context=chatMessages.slice(-8).map(m=>m.nick+': '+m.plain).join('\n');const draft=document.querySelector('#chat-input').value.trim();
  const prompt='Suggest 3 short friendly chat replies. Return one per line, no numbering. Context:\n'+context+'\nDraft: '+draft;
- const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),20000);toast('正在请求回复提示…');
+ toast('正在请求回复提示…');
  try{
-  const headers={'Content-Type':'application/json'};if(cfg.key)headers.Authorization='Bearer '+cfg.key;
-  const response=await fetch(cfg.endpoint,{method:'POST',headers,signal:controller.signal,body:JSON.stringify({model:cfg.model||'gpt-4o-mini',messages:[{role:'system',content:'You suggest short chat replies. Return only the suggestions, one per line.'},{role:'user',content:prompt}],temperature:0.3})});
-  if(!response.ok)throw new Error('HTTP '+response.status);
-  const data=await response.json();const out=data?.choices?.[0]?.message?.content;
-  if(!out)throw new Error('返回格式不匹配');
+  const out=await apiChat(cfg,[{role:'system',content:'You suggest short chat replies. Return only the suggestions, one per line.'},{role:'user',content:prompt}],0.3);
   const box=document.querySelector('#chat-suggestions');box.replaceChildren();
   String(out).split(/\r?\n/).map(s=>s.replace(/^[\d\-\*\s.、]+/,'').trim()).filter(Boolean).slice(0,3).forEach(s=>{const b=document.createElement('button');b.className='chip';b.textContent=s;b.onclick=()=>{document.querySelector('#chat-input').value=s;updateChatPreview()};box.appendChild(b)});
   toast('已生成回复建议');
- }catch(error){toast('提示失败：'+(error?.message||'网络或跨域限制'))}finally{clearTimeout(timer)}
+ }catch(error){toast('提示失败：'+(error?.message||'网络或跨域限制'))}
 }
 document.querySelector('#chat-input').value='';document.querySelector('#irc-nick').value=randomNick();
 document.querySelector('#chat-input').oninput=e=>{
@@ -361,14 +357,21 @@ const transferCard=document.createElement('div');transferCard.className='card fl
 transferCard.innerHTML='<h3>个人数据备份</h3><p class="settings-note">完整档案使用密码加密，导入时必须填写导出时的昵称和密码。个人分享海报从首页生成，海报不包含完整档案。</p><div class="grid two"><label>档案昵称<input class="input" id="transfer-nickname" maxlength="32" autocomplete="off"></label><label>导出 / 导入密码<input class="input" id="transfer-password" type="password" maxlength="64" autocomplete="off" placeholder="至少 8 个字符"></label></div><div class="actions" style="margin-top:12px"><button class="btn primary" id="profile-export">导出加密档案</button><button class="btn" id="profile-import">导入加密档案</button></div>';
 profileGroup.querySelector('.sg-body').appendChild(transferCard);
 const shareModal=document.createElement('div');shareModal.className='modal-layer';shareModal.id='share-modal';shareModal.hidden=true;
-shareModal.innerHTML='<div class="modal-card share-card"><div class="modal-head"><b>个人分享海报</b><button class="modal-close" id="share-close">×</button></div><div id="share-visual"><div class="share-kicker">MEOW PROTOCOL · 个人档案</div><h3 id="share-name"></h3><p id="share-faction"></p><div class="share-growth" id="share-growth"></div><div class="share-badges" id="share-badges"></div><div class="share-qr" id="share-qr"></div><small id="share-signature"></small><small>扫码直接查看公开档案文字 · 不含加密档案</small></div><div class="actions" style="margin-top:12px"><button class="btn primary" id="share-save">保存海报照片</button><button class="btn" id="share-copy">复制档案文字</button></div></div>';
+shareModal.innerHTML='<div class="modal-card share-card"><div class="modal-head"><b>个人分享海报</b><button class="modal-close" id="share-close">×</button></div><div id="share-visual"><div class="share-kicker">MEOW PROTOCOL · 个人档案</div><h3 id="share-name"></h3><p id="share-faction"></p><div class="share-growth" id="share-growth"></div><div class="share-badges" id="share-badges"></div><div class="share-qr" id="share-qr"></div><small id="share-signature"></small><small><span id="share-qr-hint"></span></small></div><div class="actions" style="margin-top:12px"><button class="btn primary" id="share-save">保存海报照片</button><button class="btn" id="share-copy">复制档案文字</button></div></div>';
 document.body.appendChild(shareModal);
 let shareData='',shareSvg='',shareHtmlSvg='',shareUrl='',shareHtmlMode=false;
 const saveHtmlButton=document.createElement('button');saveHtmlButton.className='btn';saveHtmlButton.textContent='保存离线页面';
 document.querySelector('#share-copy').after(saveHtmlButton);
 const switchQrButton=document.createElement('button');switchQrButton.className='btn';switchQrButton.textContent='HTML 二维码（部分扫码器不支持）';
 saveHtmlButton.after(switchQrButton);
-switchQrButton.onclick=()=>{if(!shareHtmlSvg){toast('HTML 内容过长，无法生成二维码');return}shareHtmlMode=!shareHtmlMode;document.querySelector('#share-qr').innerHTML=shareHtmlMode?shareHtmlSvg:shareSvg;switchQrButton.textContent=shareHtmlMode?'返回易扫二维码':'HTML 二维码（部分扫码器不支持）'};
+function renderShareQr(){
+ const box=document.querySelector('#share-qr');
+ box.innerHTML=shareHtmlMode?shareHtmlSvg:shareSvg;
+ switchQrButton.textContent=shareHtmlMode?'切换为文字码':'切换为离线页面码';
+ document.querySelector('#share-qr-hint').textContent=shareHtmlMode?'离线档案页 · 扫码器需支持打开 data 链接，也可保存 HTML 页面':'文字码 · 扫码查看公开档案文字';
+ if(!box.firstElementChild)box.textContent='页面二维码生成失败，可保存离线页面';
+}
+switchQrButton.onclick=()=>{shareHtmlMode=!shareHtmlMode;renderShareQr()};
 saveHtmlButton.onclick=()=>{if(!shareUrl.startsWith('data:text/html;base64,')){toast('分享页尚未生成');return}const a=document.createElement('a');a.href=shareUrl;a.download='喵化协议-个人档案.html';a.click()};
 document.querySelector('#profile-export').onclick=()=>{const password=document.querySelector('#transfer-password').value,nickname=document.querySelector('#transfer-nickname').value.trim();if(password.length<8){toast('密码至少 8 个字符');return}document.querySelector('#transfer-password').value='';send('profile.export',{nickname,password})};
 document.querySelector('#profile-import').onclick=()=>{const password=document.querySelector('#transfer-password').value,nickname=document.querySelector('#transfer-nickname').value.trim();if(password.length<8||!nickname){toast('填写档案昵称和至少 8 字符的密码');return}document.querySelector('#transfer-password').value='';send('profile.import',{nickname,password})};
@@ -392,7 +395,7 @@ document.querySelector('#share-save').onclick=()=>{
  ctx.font='20px Segoe UI';[...document.querySelectorAll('#share-badges span')].slice(0,3).forEach((el,i)=>ctx.fillText(el.textContent,380,335+i*40));
  ctx.fillStyle='#fff';ctx.fillRect(100,465,560,560);
  ctx.save();ctx.translate(110,475);ctx.scale(540/extent,540/extent);ctx.fillStyle='#26333d';ctx.fill(new Path2D(path.getAttribute('d')));ctx.restore();
- ctx.fillStyle=von?'#dcf8e8':'#382e43';ctx.font='19px Segoe UI';ctx.fillText('扫码查看个人档案文字',380,1060);
+ ctx.fillStyle=von?'#dcf8e8':'#382e43';ctx.font='19px Segoe UI';ctx.fillText(shareHtmlMode?'扫码查看离线档案页':'扫码查看个人档案文字',380,1060);
  ctx.fillText((state.profile?.signature||'代码保持严谨，生活允许卖萌。').slice(0,38),380,1120);
  ctx.font='16px Segoe UI';ctx.fillText('创作者：梦寻 Luminous · 梦行团队 DreamWalk',380,1220);
  const a=document.createElement('a');a.download='喵化协议-个人海报.png';a.href=canvas.toDataURL('image/png');a.click();
@@ -402,6 +405,10 @@ const modeCard=document.createElement('div');modeCard.className='card flat';
 modeCard.innerHTML='<h3>输入模式</h3><p class="settings-note">关闭：不自动处理。基础模式：尝试记事本与安全兼容的经典文本框。内置输入法：由喵化输入法处理所有允许的应用，基础适配自动停用；请在目标应用的语言栏选择喵化输入法。</p>';
 modeCard.appendChild(document.getElementById('home-modes'));
 inputGroup.querySelector('.sg-body').appendChild(modeCard);
+const diagnoseButton=document.createElement('button');diagnoseButton.className='btn';diagnoseButton.textContent='检查后缀转换';diagnoseButton.onclick=()=>send('input.diagnose');modeCard.appendChild(diagnoseButton);
+const diagnoseOutput=document.createElement('p');diagnoseOutput.className='settings-note';diagnoseOutput.setAttribute('role','status');modeCard.appendChild(diagnoseOutput);
+chrome.webview.addEventListener('message',event=>{const m=typeof event.data==='string'?JSON.parse(event.data):event.data;if(m.type==='input.diagnosis')diagnoseOutput.textContent='最近记录 · '+m.payload});
+
 const cadenceSettings=document.createElement('div');cadenceSettings.className='card flat';
 cadenceSettings.innerHTML='<h3>后缀添加方式</h3><p class="settings-note">正常：每个完整句前加一次；更多：逗号、顿号、分号、冒号和句末标点前都加；随机：从这些标点中随机选取。代码和网址仍会受保护。</p><div class="actions" id="settings-cadence"><button class="chip" data-settings-cadence="normal">正常</button><button class="chip" data-settings-cadence="more">更多 · 每个标点</button><button class="chip" data-settings-cadence="random">随机</button></div>';
 inputGroup.querySelector('.sg-body').appendChild(cadenceSettings);
@@ -429,24 +436,50 @@ privacyGroup.querySelector('.sg-body').appendChild(historyLink);
 const apiGroup=group('settings-api','⇄','API 与提示','可选：导入 OpenAI 兼容接口，为聊天室生成回复建议，为主页生成趣味提醒');
 apiGroup.querySelector('.sg-body').innerHTML='<div class="card flat"><div class="grid two"><label>接入模板<select class="input" id="api-template"><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="ollama">Ollama（本机）</option><option value="custom">自定义</option></select></label><label>模型<input class="input" id="api-model" placeholder="例如 gpt-4o-mini"></label><label>接口地址<input class="input" id="api-endpoint" placeholder="https://…/v1/chat/completions"></label><label>API Key<input type="password" class="input" id="api-key" autocomplete="off" placeholder="只保存在本机浏览器存储"></label></div><div class="actions" style="margin-top:10px"><button class="btn primary" id="api-save">保存接口</button><button class="btn" id="api-copy">复制接入模板</button></div><p class="settings-note" id="api-scope">使用范围：仅在你点击“提示回复”时发送最近对话与草稿；不自动发送聊天消息，不上传本地统计。API Key 仅存本机，不进入安装包。离线喵语转码不会调用 API。</p></div>';
 const apiPresets={openai:{endpoint:'https://api.openai.com/v1/chat/completions',model:'gpt-4o-mini'},deepseek:{endpoint:'https://api.deepseek.com/chat/completions',model:'deepseek-chat'},ollama:{endpoint:'http://127.0.0.1:11434/v1/chat/completions',model:'qwen2.5'},custom:{endpoint:'',model:''}};
-function loadApiConfig(){
- try{const raw=localStorage.getItem('meow-api-config');if(!raw)return null;return JSON.parse(raw)}catch{return null}
+let activeApi=null,apiEdited=false;
+const pendingApi=new Map();
+let nextApi=0;
+const field=id=>document.querySelector('#api-'+id);
+function loadApiConfig(){return activeApi}
+function normalizeApi(input){
+ const url=new URL(String(input.endpoint??input.baseURL??input.base_url??'').trim());
+ if(url.protocol!=='https:' && !(url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))throw Error('请使用 HTTPS 或本机 HTTP 地址');
+ if(url.username||url.password||url.search||url.hash)throw Error('接口地址不能包含凭据、查询参数或片段');
+ const path=url.pathname.replace(/\/+$/,'');
+ url.pathname=path.endsWith('/chat/completions')?path:(path||'/v1')+'/chat/completions';
+ const model=String(input.model??'').trim(),key=String(input.key??input.apiKey??input.api_key??'').trim();
+ if(!model||/[\r\n]/.test(key))throw Error('请检查模型和 API Key');
+ return {endpoint:url.href,model,key,template:Object.hasOwn(apiPresets,input.template)?input.template:'custom'};
 }
-function saveApiConfig(){
- const cfg={template:document.querySelector('#api-template').value,endpoint:document.querySelector('#api-endpoint').value.trim(),model:document.querySelector('#api-model').value.trim(),key:document.querySelector('#api-key').value};
- try{localStorage.setItem('meow-api-config',JSON.stringify(cfg))}catch{}
+function readApi(){return normalizeApi(Object.fromEntries(['template','model','endpoint','key'].map(k=>[k,field(k).value])))}
+function fillApi(cfg){for(const k of ['template','model','endpoint','key'])field(k).value=cfg[k]||''}
+function apiChat(cfg,messages,temperature){
+ const n=String(++nextApi);
+ return new Promise((resolve,reject)=>{
+ const timer=setTimeout(()=>{pendingApi.delete(n);reject(Error('请求超时'))},30000);
+ pendingApi.set(n,m=>{clearTimeout(timer);if(m.error)return reject(Error(m.error));
+ try{const out=JSON.parse(m.body)?.choices?.[0]?.message?.content;if(typeof out!=='string'||!out.trim())throw Error();resolve(out.trim())}catch{reject(Error('模型返回格式不兼容'))}});
+ send('api.chat',{n,endpoint:cfg.endpoint,key:cfg.key,body:JSON.stringify({model:cfg.model,messages,temperature})});
+ });
 }
-function fillApiPreset(name){
- const p=apiPresets[name];if(!p)return;
- document.querySelector('#api-endpoint').value=p.endpoint;document.querySelector('#api-model').value=p.model;
-}
-document.querySelector('#api-template').onchange=e=>fillApiPreset(e.target.value);
-document.querySelector('#api-save').onclick=()=>{saveApiConfig();toast('API 配置已保存在本机')};
-document.querySelector('#api-copy').onclick=()=>{const cfg=loadApiConfig()||{template:'custom',endpoint:'',model:'',key:''};send('clipboard.set',{text:JSON.stringify({type:'openai-compatible',endpoint:cfg.endpoint,model:cfg.model,messages:[{role:'user',content:'Suggest 3 short replies to: 你好'}]},null,2)});toast('接入模板已复制')};
-const savedApi=loadApiConfig();
-if(savedApi){document.querySelector('#api-template').value=savedApi.template||'custom';document.querySelector('#api-endpoint').value=savedApi.endpoint||'';document.querySelector('#api-model').value=savedApi.model||'';document.querySelector('#api-key').value=savedApi.key||''}
-else fillApiPreset('openai');
-
+const apiStatus=field('scope');
+apiStatus.setAttribute('role','status');
+apiStatus.textContent='测试连接会向所填接口发送一条测试消息。聊天提示会发送最近对话和草稿。';
+apiGroup.addEventListener('input',()=>apiEdited=true);
+field('template').onchange=e=>{apiEdited=true;fillApi({...apiPresets[e.target.value],template:e.target.value,key:''})};
+field('save').onclick=()=>{try{const cfg=readApi();send('api.save',{config:JSON.stringify(cfg)})}catch(e){apiStatus.textContent=e.message}};
+field('copy').onclick=()=>{send('clipboard.set',{text:JSON.stringify({endpoint:field('endpoint').value,model:field('model').value},null,2)});toast('模板已复制')};
+const importFile=document.createElement('input');importFile.type='file';importFile.accept='.json,application/json';
+importFile.onchange=async()=>{try{const f=importFile.files[0];if(!f)return;if(f.size>65536)throw Error('配置文件过大');const cfg=normalizeApi(JSON.parse(await f.text()));fillApi(cfg);apiEdited=true;apiStatus.textContent='已导入，请核对接口地址后测试并保存'}catch(e){apiStatus.textContent='导入失败，请检查 JSON、接口地址和模型'}finally{importFile.value=''}};
+function apiButton(label,click){const b=document.createElement('button');b.className='btn';b.textContent=label;b.onclick=click;field('save').parentElement.appendChild(b);return b}
+apiButton('导入 JSON',()=>importFile.click());
+const probe=apiButton('测试连接',async()=>{probe.disabled=true;apiStatus.textContent='正在测试…';try{const cfg=readApi();await apiChat(cfg,[{role:'user',content:'Reply OK'}],0);apiStatus.textContent='连接成功 · '+cfg.model+'，已收到模型回复'}catch(e){apiStatus.textContent='连接失败 · '+e.message}finally{probe.disabled=false}});
+fillApi({...apiPresets.openai,template:'openai'});
+chrome.webview.addEventListener('message',event=>{const m=typeof event.data==='string'?JSON.parse(event.data):event.data;
+ if(m.type==='api.result'){pendingApi.get(m.n)?.(m);pendingApi.delete(m.n)}
+ if(m.type==='api.config'){if(m.error){apiStatus.textContent=m.error;return}if(m.config){try{activeApi=normalizeApi(JSON.parse(m.config));if(m.saved||!apiEdited)fillApi(activeApi);if(m.saved)apiStatus.textContent='已保存，首页提醒和聊天室已使用此配置'}catch{apiStatus.textContent='配置无法读取，请重新导入'}}else{try{const old=localStorage.getItem('meow-api-config');if(old){activeApi=normalizeApi(JSON.parse(old));if(!apiEdited)fillApi(activeApi)}}catch{}}}
+});
+send('api.get');
 const systemGroup=group('settings-system','⌘','快捷键与关于','全局快捷键、托盘、退出与开源依赖');
 if(shortcutCard)systemGroup.querySelector('.sg-body').appendChild(shortcutCard);
 if(behaviorCard)systemGroup.querySelector('.sg-body').appendChild(behaviorCard);
@@ -496,9 +529,10 @@ if(quickList){
    '<button data-home-reminder data-low="2"><b>喵一句</b><small>随机提醒 / API</small></button>'+
    '<button data-page-jump="history" data-low="1"><b>最近修改</b><small>跨应用恢复</small></button>'+
   '</div>'+
-  '<div class="home-style"><span>当前风格</span><b id="current-style">喵 × 1 · 标点前</b></div><div class="home-side-extra"><div class="label"><b>聊天室</b><small>最近消息</small></div><div id="home-chat-preview" class="home-chat-preview"></div></div></div>';
+  '<div class="home-style"><button class="chip" id="home-style-more" aria-haspopup="dialog">个性化后缀 · 更多设置</button><b id="current-style">喵 × 1 · 标点前</b></div><div class="home-side-extra"><div class="label"><b>聊天室</b><small>最近消息</small></div><div id="home-chat-preview" class="home-chat-preview"></div></div></div>';
  quickList.querySelectorAll('[data-page-jump]').forEach(b=>b.onclick=()=>{navigate(b.dataset.pageJump);if(b.dataset.pageJump==='history')send('replacement.list')});
  quickList.querySelector('#home-mode-switch').onclick=()=>{const next=state.inputMode==='off'?'basic':state.inputMode==='basic'?'hybrid':'off';send('input.mode.set',{mode:next})};
+ quickList.querySelector('#home-style-more').onclick=openStyleModal;
  quickList.querySelector('#profile-share-home').onclick=()=>send('profile.share');
  const reminder=quickList.querySelector('[data-home-reminder]');if(reminder)reminder.onclick=homeReminder;
  function tuneHomeQuick(){const q=quickList.querySelector('.home-quick');if(!q)return;q.classList.toggle('compact-1',innerWidth<1100);q.classList.toggle('compact-2',innerWidth<850)}
@@ -518,14 +552,9 @@ async function homeReminder(){
  const cfg=loadApiConfig();const el=document.querySelector('#cat-speech');
  if(!cfg||!cfg.endpoint){setHomeCopy(currentHomeCopy()[homeCopyIndex++%currentHomeCopy().length]);return}
  setHomeCopy('喵…正在想一句提醒');
- const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),20000);
  try{
-  const headers={'Content-Type':'application/json'};if(cfg.key)headers.Authorization='Bearer '+cfg.key;
-  const response=await fetch(cfg.endpoint,{method:'POST',headers,signal:controller.signal,body:JSON.stringify({model:cfg.model||'gpt-4o-mini',messages:[{role:'system',content:'Write one short playful Chinese reminder for a desktop app home page. Max 40 Chinese characters, no quotes.'},{role:'user',content:'给我一句今天的喵提醒'}],temperature:0.9})});
-  if(!response.ok)throw new Error('HTTP '+response.status);
-  const data=await response.json();const out=data?.choices?.[0]?.message?.content;
-  if(!out)throw new Error('返回格式不匹配');setHomeCopy(String(out).trim().slice(0,80));
- }catch{setHomeCopy(currentHomeCopy()[homeCopyIndex++%currentHomeCopy().length])}finally{clearTimeout(timer)}
+  const out=await apiChat(cfg,[{role:'system',content:'Write one short playful Chinese reminder for a desktop app home page. Max 40 Chinese characters, no quotes.'},{role:'user',content:'给我一句今天的喵提醒'}],0.9);setHomeCopy(String(out).trim().slice(0,80));
+ }catch(error){setHomeCopy(currentHomeCopy()[homeCopyIndex++%currentHomeCopy().length]);toast('API 提醒失败：'+error.message)}
 }
 const catButton=document.querySelector('#cat-button');if(catButton)catButton.onclick=homeReminder;
 const catSpeech=document.querySelector('#cat-speech');if(catSpeech){catSpeech.style.cursor='pointer';catSpeech.onclick=homeReminder;setHomeCopy(currentHomeCopy()[homeCopyIndex])}
@@ -648,7 +677,7 @@ render=()=>{
  const sidebarSub=document.querySelector('#sidebar-sub');if(sidebarSub)sidebarSub.textContent=factionLabel(faction);
  const label=modeLabel();
  for(const id of ['home-mode-label']){const el=document.getElementById(id);if(el)el.textContent=label;}
- const side=document.querySelector('#side-state');if(side)side.textContent=state.inputMode==='off'?'自动喵化已关闭':label+'运行中';
+ const side=document.querySelector('#side-state');if(side)side.textContent=state.inputMode==='off'||!state.integration?.enabled?'自动喵化已关闭':state.integration?.paused?'自动喵化已暂停':state.integration?.programmingMode?'编程模式 · 保持原文':label+'运行中';
  const sideHint=document.querySelector('#side-input-hint');if(sideHint)sideHint.textContent=state.inputMode==='hybrid'?(state.imeAvailable?'内置输入法可用 · 请在目标应用选择喵化输入法':'内置输入法未就绪 · 外部应用暂不可用'):state.inputMode==='basic'?'基础适配可用 · 适用于记事本和经典文本框':'自动输入已关闭';
  const hf=document.querySelector('#home-faction-name');if(hf)hf.textContent=factionLabel(faction);
  const hd=document.querySelector('#home-faction-desc');if(hd)hd.textContent=faction==='von'?'剩余头发与献祭记录':faction==='neutral'?'探索与中立转换':'喵力与累计喵喵';
@@ -719,8 +748,9 @@ if(window.chrome?.webview)chrome.webview.addEventListener('message',event=>{
   const view=document.querySelector('#history-reveal');if(!view)return;view.hidden=false;view.style.whiteSpace='pre-wrap';view.textContent=m.payload?'修改前：'+m.payload.before+'\n修改后：'+m.payload.after:'该记录已过期或不存在';
  }
  if(m.type==='cipher.result'){const out=document.querySelector('#cipher-output');if(out&&m.payload?.text!==undefined)out.value=m.payload.text;}
- if(m.type==='profile.share'){shareData=m.payload?.data||'';shareSvg=m.payload?.svg||'';shareHtmlSvg=m.payload?.htmlSvg||'';shareUrl=m.payload?.url||'';shareHtmlMode=false;switchQrButton.textContent='HTML 二维码（部分扫码器不支持）';const faction=state.faction;document.querySelector('#share-visual').dataset.faction=faction;document.querySelector('#share-name').textContent=state.profile?.nickname||'喵友';document.querySelector('#share-faction').textContent=factionLabel(faction);const growth=faction==='von'?'剩余头发 '+Number(state.profile?.hair??100000).toLocaleString():faction==='neutral'?'探索值 '+Number(state.factionStats?.exploration||0).toLocaleString():'喵喵数量 '+Number(state.factionStats?.turingMeows||0).toLocaleString();document.querySelector('#share-growth').textContent=growth+' · 已转换 '+Number(state.stats?.conversions||0).toLocaleString()+' 句';const badges=document.querySelector('#share-badges');badges.replaceChildren();const available=new Set(state.factionAchievements?.[faction]||[]);let count=0;for(const id of state.factionRecent?.[faction]||[]){const a=achievements.find(item=>item[0]===id);if(!a||!available.has(id)||!scopeMatches(id,faction))continue;const badge=document.createElement('span');badge.textContent=a[3]+' '+a[1];badges.appendChild(badge);if(++count===3)break}if(!count){const empty=document.createElement('span');empty.textContent='首枚成就，等待点亮';badges.appendChild(empty)}document.querySelector('#share-signature').textContent=state.profile?.signature||'代码保持严谨，生活允许卖萌。';document.querySelector('#share-qr').innerHTML=shareSvg;shareModal.hidden=false;}
+ if(m.type==='profile.share'){shareData=m.payload?.data||'';shareSvg=m.payload?.svg||'';shareHtmlSvg=m.payload?.htmlSvg||'';shareUrl=m.payload?.url||'';shareHtmlMode=true;const faction=state.faction;document.querySelector('#share-visual').dataset.faction=faction;document.querySelector('#share-name').textContent=state.profile?.nickname||'喵友';document.querySelector('#share-faction').textContent=factionLabel(faction);const growth=faction==='von'?'剩余头发 '+Number(state.profile?.hair??100000).toLocaleString():faction==='neutral'?'探索值 '+Number(state.factionStats?.exploration||0).toLocaleString():'喵喵数量 '+Number(state.factionStats?.turingMeows||0).toLocaleString();document.querySelector('#share-growth').textContent=growth+' · 已转换 '+Number(state.stats?.conversions||0).toLocaleString()+' 句';const badges=document.querySelector('#share-badges');badges.replaceChildren();const available=new Set(state.factionAchievements?.[faction]||[]);let count=0;for(const id of state.factionRecent?.[faction]||[]){const a=achievements.find(item=>item[0]===id);if(!a||!available.has(id)||!scopeMatches(id,faction))continue;const badge=document.createElement('span');badge.textContent=a[3]+' '+a[1];badges.appendChild(badge);if(++count===3)break}if(!count){const empty=document.createElement('span');empty.textContent='首枚成就，等待点亮';badges.appendChild(empty)}document.querySelector('#share-signature').textContent=state.profile?.signature||'代码保持严谨，生活允许卖萌。';renderShareQr();shareModal.hidden=false;}
  if(m.type==='irc.status'||m.type==='irc.message'||m.type==='irc.users'||m.type==='irc.notice'){handleIrcEvent(m);return}
+ if(m.type==='guide.status' && m.payload.required && onboard.hidden)showOnboard();
  if(m.type==='state.changed'||m.type==='state'){render()}
 });
 
@@ -737,20 +767,20 @@ let onboardStep=0;
 let firstFactionSelected=false;
 function renderOnboard(){const b=document.querySelector('#onboard-body');if(!b)return;const s=onboardSteps[onboardStep];b.innerHTML='<h3>'+s.title+'</h3>'+s.body;document.querySelector('#onboard-prev').style.display=onboardStep?'':'none';document.querySelector('#onboard-skip').style.display=onboardStep===0&&!state.factionChosen?'none':'';document.querySelector('#onboard-next').disabled=onboardStep===0&&!state.factionChosen&&!firstFactionSelected;document.querySelector('#onboard-next').textContent=onboardStep===onboardSteps.length-1?'完成':'下一步';b.querySelectorAll('[data-first-faction]').forEach(button=>button.onclick=()=>{firstFactionSelected=true;send('faction.select',{faction:button.dataset.firstFaction});b.querySelectorAll('[data-first-faction]').forEach(x=>x.classList.toggle('active',x===button));b.querySelector('#first-faction-status').textContent='已选择 '+button.textContent+'，可以继续。';document.querySelector('#onboard-next').disabled=false})}
 function showOnboard(step){onboardStep=step??(state.factionChosen?1:0);renderOnboard();onboard.hidden=false}
-function closeOnboard(){if(!state.factionChosen&&!firstFactionSelected)return;onboard.hidden=true;try{localStorage.setItem('meow-onboarded-v3','1')}catch{}}
+function closeOnboard(){if(!state.factionChosen&&!firstFactionSelected)return;onboard.hidden=true;send('guide.complete')}
 document.querySelector('#onboard-next').onclick=()=>{if(onboardStep===0&&!state.factionChosen&&!firstFactionSelected)return;if(onboardStep>=onboardSteps.length-1)closeOnboard();else{onboardStep++;renderOnboard()}};
 document.querySelector('#onboard-prev').onclick=()=>{if(onboardStep>0){onboardStep--;renderOnboard()}};
 document.querySelector('#onboard-skip').onclick=closeOnboard;
 document.querySelector('#onboard-close').onclick=closeOnboard;
 onboard.onclick=e=>{if(e.target===onboard)closeOnboard()};
 document.querySelector('#guide-button').onclick=()=>showOnboard();
-try{if(!localStorage.getItem('meow-onboarded-v3')||!state.factionChosen)setTimeout(()=>showOnboard(),1200)}catch{}
 
 window.addEventListener('popstate',()=>show(location.hash.slice(2)||'home'));
 window.addEventListener('keydown',e=>{if(e.altKey&&e.key==='ArrowLeft'){e.preventDefault();history.back()}});
 navigate(location.hash.slice(2)||'home',true);
 render();
 send('state.get');
+send('guide.get');
 })();
 
 function applyStyleChoice(btn){
